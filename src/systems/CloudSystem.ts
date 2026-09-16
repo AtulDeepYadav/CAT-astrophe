@@ -1,0 +1,1 @@
+﻿export class CloudSystem { public async initialize() { console.log('Initializing Firebase/Supabase...'); } public async syncSave() { console.log('Syncing save data to cloud...'); } public async fetchLeaderboard() { return []; } } export const cloudSystem = new CloudSystem();

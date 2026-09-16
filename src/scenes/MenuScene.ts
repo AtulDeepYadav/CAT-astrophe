@@ -11,7 +11,9 @@ import { SettingsSystem } from '../systems/SettingsSystem';
 import { CollectionSystem } from '../systems/CollectionSystem';
 import { CosmeticsSystem } from '../systems/CosmeticsSystem';
 import { CurrencySystem } from '../systems/CurrencySystem';
+import { StoreSystem } from '../systems/StoreSystem';
 import { StreakSystem } from '../systems/StreakSystem';
+import { QuestSystem } from '../systems/QuestSystem';
 import { exportSaveData, importSaveData } from '../systems/saveBackup';
 import { getCatData, portraitTextureKeyForLevel } from '../config/catData';
 import { shareViaWebShare } from '../systems/socialShare';
@@ -19,15 +21,11 @@ import { ensureAmbientMusic, setMusicMuted } from '../systems/MusicSystem';
 import { THEME, bodyTextStyle, createButton, createIconButton, createPanel, setContainerInteractive } from '../ui/uiKit';
 import { monetization } from '../systems/MonetizationSystem';
 
-/**
- * Title screen — the game used to boot straight into a live round with no beat before the
- * pressure started and no way to reach Zen Mode or the Daily Challenge at all. Every system read
- * here (ScoreSystem, LeaderboardSystem, DailyChallengeSystem) is a fresh instance that just reads
- * the same localStorage state GameScene's own instances persist — nothing needs to be shared or
- * passed between scenes.
- */
 export class MenuScene extends Phaser.Scene {
   private leaderboardContainer!: Phaser.GameObjects.Container;
+  private storeContainer!: Phaser.GameObjects.Container;
+  private missionsContainer!: Phaser.GameObjects.Container;
+  private dailyCalendarContainer!: Phaser.GameObjects.Container;
   private settings = new SettingsSystem();
   private muteIcon!: { container: Phaser.GameObjects.Container; setIcon: (n: 'speakerOn' | 'speakerOff') => void };
   private removeAdsLink?: Phaser.GameObjects.Text;
@@ -113,12 +111,10 @@ export class MenuScene extends Phaser.Scene {
     }
     this.buildStatChips(chipLabels);
 
-    if (streakResult.isNewDay && streakResult.fishBonus > 0) {
-      this.showToast(
-        streakResult.streak >= 2
-          ? `🔥 ${streakResult.streak}-day streak! +${streakResult.fishBonus} 🐟`
-          : `Welcome back! +${streakResult.fishBonus} 🐟`,
-      );
+    if (streakResult.isNewDay) {
+      this.time.delayedCall(500, () => {
+        this.showDailyCalendar(streakResult.streak, streakResult.fishBonus);
+      });
     }
 
     this.add.existing(
@@ -160,7 +156,26 @@ export class MenuScene extends Phaser.Scene {
       }).container,
     );
 
+    this.add.existing(
+      createButton(this, GAME_WIDTH / 2, 560, '🏪  Store', THEME.gold, {
+        fontSize: 19,
+        minWidth: 220,
+        depth: 10,
+        onTap: () => this.onMenuButtonTap(() => this.toggleStore(true)),
+      }).container,
+    );
+
+    this.add.existing(
+      createButton(this, GAME_WIDTH / 2, 630, '📋  Missions', THEME.info, {
+        fontSize: 19,
+        minWidth: 220,
+        depth: 10,
+        onTap: () => this.onMenuButtonTap(() => this.toggleMissions(true)),
+      }).container,
+    );
+
     this.buildHeroShowcase();
+    this.buildMysteryBoxButton();
 
     // Android-app-only — see MonetizationSystem's class doc for why the web build never shows
     // ads at all, meaning there's nothing to remove here. Starts hidden: whether to show it
@@ -197,7 +212,8 @@ export class MenuScene extends Phaser.Scene {
         if (!this.scene.isActive()) {
           return;
         }
-        const stillNeeded = !monetization.hasRemovedAds;
+        // Remove Ads hidden for v1.0 until RevenueCat is fully integrated.
+        const stillNeeded = false; // !monetization.hasRemovedAds;
         this.removeAdsLink?.setVisible(stillNeeded);
         this.restorePurchaseLink?.setVisible(stillNeeded);
       });
@@ -226,8 +242,14 @@ export class MenuScene extends Phaser.Scene {
     // Required reading for a Play Store listing, not just a submission-time URL — the policy
     // needs to be reachable from inside the app too. Opens in a new tab so the running game
     // (and anything mid-round) isn't disrupted by navigating away from it.
+    const tosLink = this.add
+      .text(GAME_WIDTH / 2 - 50, GAME_HEIGHT - 60, 'Terms of Service', bodyTextStyle({ fontSize: '12px', color: '#b8a98f' }))
+      .setOrigin(0.5)
+      .setInteractive({ useHandCursor: true });
+    tosLink.on('pointerdown', () => window.open('/terms.html', '_blank', 'noopener'));
+
     const privacyLink = this.add
-      .text(GAME_WIDTH / 2, GAME_HEIGHT - 60, 'Privacy Policy', bodyTextStyle({ fontSize: '12px', color: '#b8a98f' }))
+      .text(GAME_WIDTH / 2 + 50, GAME_HEIGHT - 60, 'Privacy Policy', bodyTextStyle({ fontSize: '12px', color: '#b8a98f' }))
       .setOrigin(0.5)
       .setInteractive({ useHandCursor: true });
     privacyLink.on('pointerdown', () => window.open('/privacy.html', '_blank', 'noopener'));
@@ -243,6 +265,12 @@ export class MenuScene extends Phaser.Scene {
 
     this.leaderboardContainer = this.buildLeaderboardOverlay();
     setContainerInteractive(this.leaderboardContainer, false);
+
+    this.storeContainer = this.buildStoreOverlay();
+    setContainerInteractive(this.storeContainer, false);
+
+    this.missionsContainer = this.buildMissionsOverlay();
+    setContainerInteractive(this.missionsContainer, false);
   }
 
   /** Small side-by-side "stat chip" pills (Best Score, Fish, and a streak once there is one)
@@ -373,11 +401,8 @@ export class MenuScene extends Phaser.Scene {
     this.scene.start('Game', { mode });
   }
 
-  /** Guards every top-level menu button the same way — a tap that lands on one of these while the
-   * Leaderboard overlay is open (createButton has no notion of scene-specific overlay state on
-   * its own) is a no-op rather than starting a run or re-opening the overlay out from under it. */
   private onMenuButtonTap(action: () => void) {
-    if (this.leaderboardContainer?.visible) {
+    if (this.leaderboardContainer?.visible || this.storeContainer?.visible) {
       return;
     }
     action();
@@ -390,6 +415,87 @@ export class MenuScene extends Phaser.Scene {
    * still sees the Kitten here (CollectionSystem.highestDiscoveredLevel defaults to 1), so the
    * spot is never empty.
    */
+  private mysteryBoxBtn?: { container: Phaser.GameObjects.Container; setLabel: (s: string) => void };
+
+  private buildMysteryBoxButton() {
+    const lastClaimed = parseInt(localStorage.getItem('mystery_box_last_claimed') || '0', 10);
+    const cooldownMs = 4 * 60 * 60 * 1000;
+    const now = Date.now();
+    const ready = now - lastClaimed >= cooldownMs;
+
+    if (ready) {
+      this.mysteryBoxBtn = createButton(this, 90, GAME_HEIGHT - 60, '🎁 FREE BOX!', THEME.info, {
+        fontSize: 14,
+        minWidth: 140,
+        depth: 20,
+        onTap: () => this.openMysteryBox(),
+      });
+      this.add.existing(this.mysteryBoxBtn.container);
+
+      // Bounce animation to grab attention (FOMO)
+      this.tweens.add({
+        targets: this.mysteryBoxBtn.container,
+        scaleX: 1.05,
+        scaleY: 1.05,
+        duration: 800,
+        yoyo: true,
+        repeat: -1,
+      });
+    } else {
+      const remainingMs = cooldownMs - (now - lastClaimed);
+      this.mysteryBoxBtn = createButton(this, 90, GAME_HEIGHT - 60, this.formatTime(remainingMs), THEME.info, {
+        fontSize: 14,
+        minWidth: 140,
+        depth: 20,
+        onTap: () => this.showToast('Box is still locked!'),
+      });
+      this.add.existing(this.mysteryBoxBtn.container);
+      this.mysteryBoxBtn.container.setAlpha(0.7);
+
+      this.time.addEvent({
+        delay: 1000,
+        loop: true,
+        callback: () => {
+          const currentRemaining = cooldownMs - (Date.now() - lastClaimed);
+          if (currentRemaining <= 0) {
+            this.scene.restart();
+          } else if (this.mysteryBoxBtn) {
+            this.mysteryBoxBtn.setLabel(this.formatTime(currentRemaining));
+          }
+        },
+      });
+    }
+  }
+
+  private formatTime(ms: number) {
+    const h = Math.floor(ms / (1000 * 60 * 60));
+    const m = Math.floor((ms % (1000 * 60 * 60)) / (1000 * 60));
+    return `🎁 in ${h}h ${m}m`;
+  }
+
+  private openMysteryBox() {
+    localStorage.setItem('mystery_box_last_claimed', Date.now().toString());
+    const roll = Math.random();
+    let reward = '';
+    
+    if (roll < 0.5) {
+      const currencySystem = new CurrencySystem();
+      currencySystem.add(50);
+      reward = '50 Fish! 🐟';
+    } else if (roll < 0.8) {
+      const store = new StoreSystem();
+      store.addCatnip(1);
+      reward = '1x Catnip! ⏪';
+    } else {
+      const store = new StoreSystem();
+      store.addLaserPointer(1);
+      reward = '1x Laser! ⚡';
+    }
+
+    this.showToast(`Box opened: ${reward}`);
+    this.time.delayedCall(1500, () => this.scene.restart());
+  }
+
   private buildHeroShowcase() {
     const collection = new CollectionSystem();
     const heroLevel = collection.highestDiscoveredLevel();
@@ -477,6 +583,12 @@ export class MenuScene extends Phaser.Scene {
     if (!this.scene.isActive()) return;
     if (this.leaderboardContainer?.visible) {
       this.toggleLeaderboard(false, true);
+    }
+    if (this.storeContainer?.visible) {
+      this.toggleStore(false, true);
+    }
+    if (this.missionsContainer?.visible) {
+      this.toggleMissions(false, true);
     }
     this.modalHistoryDepth = 0;
   };
@@ -598,5 +710,196 @@ export class MenuScene extends Phaser.Scene {
     } else if (result === 'failed') {
       this.showToast('Could not share right now.');
     }
+  }
+
+  private toggleStore(visible: boolean, fromBackButton = false) {
+    this.storeContainer.setVisible(visible);
+    setContainerInteractive(this.storeContainer, visible);
+    if (visible) {
+      this.pushModalHistoryEntry();
+    } else if (!fromBackButton) {
+      this.consumeModalHistoryEntry();
+    }
+  }
+
+  private buildStoreOverlay(): Phaser.GameObjects.Container {
+    const centerX = GAME_WIDTH / 2;
+    const centerY = GAME_HEIGHT / 2;
+    const bg = this.add.rectangle(0, 0, GAME_WIDTH, GAME_HEIGHT, 0x000000, 0.65).setOrigin(0, 0);
+    const panel = createPanel(this, centerX, centerY, 320, 400, { radius: 24, fill: 0xfff8ee });
+
+    const title = this.add
+      .text(centerX, centerY - 150, 'STORE', {
+        fontFamily: FONT_FAMILY,
+        fontSize: '24px',
+        color: '#b84a26',
+        fontStyle: '800',
+      })
+      .setOrigin(0.5);
+
+    const closeIcon = createIconButton(this, centerX + 120, centerY - 150, 'close', { onTap: () => this.toggleStore(false) });
+    
+    const storeSystem = new StoreSystem();
+    const currencySystem = new CurrencySystem();
+
+    const fishBalance = this.add.text(centerX, centerY - 110, `🐟 Balance: ${currencySystem.balance}`, bodyTextStyle({ fontSize: '18px', fontStyle: '800', color: '#3a2b22' })).setOrigin(0.5);
+
+    const refreshBalance = () => {
+      fishBalance.setText(`🐟 Balance: ${currencySystem.balance}`);
+    };
+
+    const elements = [bg, panel, title, closeIcon.container, fishBalance];
+
+    const createStoreItem = (y: number, name: string, description: string, cost: number, onBuy: () => void) => {
+      const rowBg = createPanel(this, centerX, y, 280, 80, { radius: 12, fill: 0xfcefdc });
+      const nameText = this.add.text(centerX - 120, y - 15, name, bodyTextStyle({ fontSize: '18px', fontStyle: '800', color: '#b84a26' }));
+      const descText = this.add.text(centerX - 120, y + 10, description, bodyTextStyle({ fontSize: '12px', color: '#8a7c63' }));
+      
+      const buyBtn = createButton(this, centerX + 90, y, `${cost} 🐟`, THEME.info, {
+        fontSize: 14,
+        minWidth: 80,
+        onTap: () => {
+          if (currencySystem.spend(cost)) {
+            onBuy();
+            refreshBalance();
+            this.showToast(`Bought ${name}!`);
+          } else {
+            this.showToast('Not enough Fish!');
+          }
+        }
+      });
+      return [rowBg, nameText, descText, buyBtn.container];
+    };
+
+    elements.push(...createStoreItem(centerY - 20, 'Catnip (Undo)', 'Undo your last drop', 100, () => storeSystem.addCatnip(1)));
+    elements.push(...createStoreItem(centerY + 80, 'Laser Pointer', 'Destroy any one cat', 250, () => storeSystem.addLaserPointer(1)));
+
+    const container = this.add.container(0, 0, elements);
+    container.setDepth(1000);
+    container.setVisible(false);
+    return container;
+  }
+
+  private toggleMissions(visible: boolean, fromBackButton = false) {
+    if (visible && this.missionsContainer.visible) return;
+    if (!visible && !this.missionsContainer.visible) return;
+
+    if (visible) {
+      this.pushModalHistoryEntry();
+    } else if (!fromBackButton) {
+      this.consumeModalHistoryEntry();
+    }
+    
+    setContainerInteractive(this.missionsContainer, visible);
+    
+    if (visible) {
+      this.missionsContainer.setAlpha(0);
+      this.tweens.add({ targets: this.missionsContainer, alpha: 1, duration: 200, ease: 'Sine.easeOut' });
+    } else {
+      this.tweens.add({ targets: this.missionsContainer, alpha: 0, duration: 150, ease: 'Sine.easeIn' });
+    }
+  }
+
+  private buildMissionsOverlay(): Phaser.GameObjects.Container {
+    const centerX = GAME_WIDTH / 2;
+    const centerY = GAME_HEIGHT / 2;
+    const bg = this.add.rectangle(0, 0, GAME_WIDTH, GAME_HEIGHT, 0x000000, 0.65).setOrigin(0, 0);
+    const panel = createPanel(this, centerX, centerY, 320, 360, { radius: 24, fill: 0xfff8ee });
+
+    const title = this.add
+      .text(centerX, centerY - 130, 'MISSIONS', {
+        fontFamily: FONT_FAMILY,
+        fontSize: '24px',
+        color: '#b84a26',
+        fontStyle: '800',
+      })
+      .setOrigin(0.5);
+
+    const closeIcon = createIconButton(this, centerX + 120, centerY - 130, 'close', { onTap: () => this.toggleMissions(false) });
+    
+    const elements = [bg, panel, title, closeIcon.container];
+
+    const quests = new QuestSystem().getTodaysQuests();
+    
+    quests.forEach((q, i) => {
+      const y = centerY - 50 + (i * 90);
+      const rowBg = createPanel(this, centerX, y, 280, 80, { radius: 12, fill: 0xfcefdc });
+      
+      const nameText = this.add.text(centerX - 120, y - 20, `${q.icon} ${q.name}`, bodyTextStyle({ fontSize: '18px', fontStyle: '800', color: '#b84a26' }));
+      const descText = this.add.text(centerX - 120, y + 5, q.description, bodyTextStyle({ fontSize: '11px', color: '#8a7c63' }));
+      const progText = this.add.text(centerX - 120, y + 20, q.completed ? '✅ Done' : `Progress: ${q.progress}/${q.target}`, bodyTextStyle({ fontSize: '11px', color: '#b84a26', fontStyle: '800' }));
+      
+      const goBtn = createButton(this, centerX + 90, y, q.completed ? 'Claimed' : 'GO!', q.completed ? THEME.calm : THEME.info, {
+        fontSize: 14,
+        minWidth: 70,
+        onTap: () => {
+          if (!q.completed) {
+            this.toggleMissions(false);
+            this.startGame('normal');
+          }
+        }
+      });
+      if (q.completed) goBtn.container.setAlpha(0.5);
+      
+      elements.push(rowBg, nameText, descText, progText, goBtn.container);
+    });
+
+    const c = this.add.container(0, 0, elements);
+    c.setDepth(1000);
+    return c;
+  }
+
+  private showDailyCalendar(streak: number, reward: number) {
+    if (this.dailyCalendarContainer) {
+      this.dailyCalendarContainer.destroy();
+    }
+
+    const centerX = GAME_WIDTH / 2;
+    const centerY = GAME_HEIGHT / 2;
+    const bg = this.add.rectangle(0, 0, GAME_WIDTH, GAME_HEIGHT, 0x000000, 0.75).setOrigin(0, 0);
+    const panel = createPanel(this, centerX, centerY, 320, 500, { radius: 24, fill: 0xfff8ee });
+
+    const title = this.add
+      .text(centerX, centerY - 200, 'DAILY REWARD', {
+        fontFamily: FONT_FAMILY,
+        fontSize: '24px',
+        color: '#5a9c3f',
+        fontStyle: '800',
+      })
+      .setOrigin(0.5);
+
+    const elements = [bg, panel, title];
+
+    for (let i = 1; i <= 7; i++) {
+      const isToday = i === Math.min(streak, 7);
+      const isPast = i < Math.min(streak, 7);
+      
+      const y = centerY - 140 + (i - 1) * 45;
+      const rowBg = createPanel(this, centerX, y, 260, 40, { radius: 10, fill: isToday ? 0xd0f0c0 : (isPast ? 0xe0e0e0 : 0xfcefdc) });
+      
+      const dayText = this.add.text(centerX - 100, y, `Day ${i}`, bodyTextStyle({ fontSize: '16px', fontStyle: '800', color: isPast ? '#999' : '#3a2b22' })).setOrigin(0, 0.5);
+      
+      let rewardTextStr = `+${i * 5} 🐟`;
+      if (i === 7) rewardTextStr = 'Skin Unlock!';
+      
+      const rewardText = this.add.text(centerX + 100, y, isPast ? '✅' : rewardTextStr, bodyTextStyle({ fontSize: '16px', fontStyle: '800', color: isPast ? '#5a9c3f' : '#b84a26' })).setOrigin(1, 0.5);
+      
+      elements.push(rowBg, dayText, rewardText);
+    }
+
+    const claimBtn = createButton(this, centerX, centerY + 200, 'Claim', THEME.info, {
+      minWidth: 200,
+      onTap: () => {
+        this.dailyCalendarContainer.destroy();
+        this.consumeModalHistoryEntry();
+        this.showToast(`Claimed ${reward} 🐟!`);
+      }
+    });
+    elements.push(claimBtn.container);
+
+    this.dailyCalendarContainer = this.add.container(0, 0, elements);
+    this.dailyCalendarContainer.setDepth(2000); // above everything
+    setContainerInteractive(this.dailyCalendarContainer, true);
+    this.pushModalHistoryEntry();
   }
 }

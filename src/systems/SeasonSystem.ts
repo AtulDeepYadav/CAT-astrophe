@@ -1,0 +1,1 @@
+﻿export class SeasonSystem { public get xp(): number { return parseInt(localStorage.getItem('season_xp') || '0', 10); } public addXp(amount: number) { const next = this.xp + amount; localStorage.setItem('season_xp', next.toString()); } public getLevel(): number { return Math.min(30, Math.floor(this.xp / 100)); } } export const seasonSystem = new SeasonSystem();

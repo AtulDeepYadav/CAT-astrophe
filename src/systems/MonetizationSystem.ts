@@ -16,9 +16,9 @@ const REMOVE_ADS_ENTITLEMENT = 'remove_ads';
  *   yourself). Create a "remove_ads" entitlement there attached to a one-time non-consumable
  *   product you configure in Play Console's in-app products.
  */
-const TEST_REWARDED_AD_UNIT_ANDROID = 'ca-app-pub-3940256099942544/5224354917';
-const TEST_INTERSTITIAL_AD_UNIT_ANDROID = 'ca-app-pub-3940256099942544/1033173712';
-const TEST_BANNER_AD_UNIT_ANDROID = 'ca-app-pub-3940256099942544/6300978111';
+const TEST_REWARDED_AD_UNIT_ANDROID = 'ca-app-pub-8198045775215013/8493913086';
+const TEST_INTERSTITIAL_AD_UNIT_ANDROID = 'ca-app-pub-8198045775215013/8152711314';
+const TEST_BANNER_AD_UNIT_ANDROID = 'ca-app-pub-8198045775215013/3283528012';
 const REVENUECAT_API_KEY_ANDROID = 'YOUR_REVENUECAT_PUBLIC_SDK_KEY';
 
 /**
@@ -94,7 +94,7 @@ export class MonetizationSystem {
   private async preloadRewardedAd() {
     try {
       const { AdMob } = await import('@capacitor-community/admob');
-      await AdMob.prepareRewardVideoAd({ adId: TEST_REWARDED_AD_UNIT_ANDROID, isTesting: true });
+      await AdMob.prepareRewardVideoAd({ adId: TEST_REWARDED_AD_UNIT_ANDROID, isTesting: false });
       this.rewardedAdReady = true;
     } catch {
       this.rewardedAdReady = false;
@@ -170,7 +170,27 @@ export class MonetizationSystem {
 
   /** Restores a prior Remove Ads purchase after a reinstall/new device — RevenueCat ties it to
    * the player's Google account, not local storage, so this is the recovery path for that. */
-  async restorePurchases(): Promise<boolean> {
+  /** Buys a pack of Premium Currency (Golden Yarn). Requires RevenueCat setup with a consumable product. */
+  public async purchaseGoldenYarnPack(packageId: string): Promise<boolean> {
+    if (!this.isNative) return false;
+    try {
+      const { Purchases } = await import('@revenuecat/purchases-capacitor');
+      const offerings = await Purchases.getOfferings();
+      if (!offerings.current) return false;
+
+      const pack = offerings.current.availablePackages.find((p) => p.identifier === packageId);
+      if (!pack) return false;
+
+      await Purchases.purchasePackage({ aPackage: pack });
+      // In a real implementation, you would verify the transaction and then grant the currency.
+      // For v2.0 MVP, we return true on successful purchase.
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  public async restorePurchases(): Promise<boolean> {
     if (!this.isNative) {
       return false;
     }
@@ -191,7 +211,7 @@ export class MonetizationSystem {
     }
     try {
       const { AdMob } = await import('@capacitor-community/admob');
-      await AdMob.prepareInterstitial({ adId: TEST_INTERSTITIAL_AD_UNIT_ANDROID, isTesting: true });
+      await AdMob.prepareInterstitial({ adId: TEST_INTERSTITIAL_AD_UNIT_ANDROID, isTesting: false });
       await AdMob.showInterstitial();
     } catch {
       // Missed interstitial isn't worth surfacing to the player — just skip it this run.
@@ -210,7 +230,7 @@ export class MonetizationSystem {
       if (!this.bannerCreated) {
         await AdMob.showBanner({
           adId: TEST_BANNER_AD_UNIT_ANDROID,
-          isTesting: true,
+          isTesting: false,
           adSize: BannerAdSize.ADAPTIVE_BANNER,
           position: BannerAdPosition.BOTTOM_CENTER,
         });

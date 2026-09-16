@@ -55,6 +55,7 @@ import { OnboardingSystem } from '../systems/OnboardingSystem';
 import { CurrencySystem, fishEarnedForScore } from '../systems/CurrencySystem';
 import { ensureAmbientMusic, setMusicMuted } from '../systems/MusicSystem';
 import { monetization } from '../systems/MonetizationSystem';
+import { StoreSystem } from '../systems/StoreSystem';
 import { THEME, createButton, createIconButton, createPanel, drawIconGlyph, setContainerInteractive } from '../ui/uiKit';
 import { REVIVE_COST_FISH } from '../config/gameConfig';
 import {
@@ -233,6 +234,15 @@ export class GameScene extends Phaser.Scene {
   private audio = new AudioSystem(this);
   private dangerLine!: DangerLineSystem;
   private idleSystem!: IdleSystem;
+  private pauseQuestLabels: Phaser.GameObjects.Text[] = [];
+  private store = new StoreSystem();
+  private catnipButton!: { container: Phaser.GameObjects.Container; setLabel: (s: string) => void };
+  private laserButton!: { container: Phaser.GameObjects.Container; setLabel: (s: string) => void };
+  private missionTrackerContainer!: Phaser.GameObjects.Container;
+  private missionTrackerLabels: Phaser.GameObjects.Text[] = [];
+  private isTargetingLaser = false;
+  private lastDroppedCat: Cat | null = null;
+  
   private canDrop = true;
   private isGameOver = false;
 
@@ -420,7 +430,7 @@ export class GameScene extends Phaser.Scene {
     // per side instead of a label-over-number card — the arena gets the vertical space back.
     const statsTop = PANEL_TOP + 9;
 
-    this.scoreValueText = this.add.text(PANEL_LEFT + 10, statsTop, 'SCORE 0', {
+    this.scoreValueText = this.add.text(PANEL_LEFT + 10, statsTop, `SCORE 0 (x${this.quests.scoreMultiplier.toFixed(1)})`, {
       fontFamily: UI_FONT_FAMILY,
       fontSize: '16px',
       fontStyle: '800',
@@ -440,6 +450,23 @@ export class GameScene extends Phaser.Scene {
     this.refreshTargetHud();
 
     this.buildPurrBar(statsTop + 22);
+
+    this.catnipButton = createButton(this, 30, GAME_HEIGHT - 60, `x${this.store.catnip}`, THEME.info, {
+      fontSize: 16,
+      minWidth: 50,
+      icon: 'restart', // 'restart' looks a bit like undo
+      onTap: () => this.useCatnip(),
+    });
+
+    this.laserButton = createButton(this, GAME_WIDTH - 30, GAME_HEIGHT - 60, `x${this.store.laserPointer}`, THEME.danger, {
+      fontSize: 16,
+      minWidth: 50,
+      icon: 'close', // 'close' looks a bit like delete/laser
+      onTap: () => this.useLaserPointer(),
+    });
+    this.refreshConsumablesHud();
+    this.buildMissionTracker();
+    this.refreshMissionTracker();
 
     // The hovering "current drop" cat + its golden glow + a faint aim guide toward the floor.
     this.aimGuide = this.add.graphics();
@@ -490,7 +517,8 @@ export class GameScene extends Phaser.Scene {
     registerMergeSystem(this.matter.world, {
       onMerge: ({ newLevel, x, y, isGolden }) => {
         const { combo, multiplier } = this.combo.registerMerge();
-        const points = getCatData(newLevel).points * multiplier * (isGolden ? 2 : 1);
+        const basePoints = getCatData(newLevel).points * multiplier * (isGolden ? 2 : 1);
+        const points = Math.round(basePoints * this.quests.scoreMultiplier);
 
         // Checked before collection.discover() mutates state — updateWorldBackground fires its
         // own once-per-run zone banner and needs to know whether a cat-discovery banner/cinematic
@@ -626,6 +654,35 @@ export class GameScene extends Phaser.Scene {
 
     this.input.on('pointerdown', (pointer: Phaser.Input.Pointer) => {
       if (this.isGameOver || this.isPaused || this.onboardingContainer.visible) {
+        return;
+      }
+
+      if (this.isTargetingLaser) {
+        const clickedCats: Cat[] = [];
+        for (const body of this.matter.world.getAllBodies()) {
+          const cat = body.gameObject;
+          if (cat instanceof Cat) {
+            const dist = Phaser.Math.Distance.Between(pointer.x, pointer.y, cat.x, cat.y);
+            if (dist <= getCatData(cat.level).radius) {
+              clickedCats.push(cat);
+            }
+          }
+        }
+        
+        if (clickedCats.length > 0) {
+          clickedCats.sort((a, b) => Phaser.Math.Distance.Between(pointer.x, pointer.y, a.x, a.y) - Phaser.Math.Distance.Between(pointer.x, pointer.y, b.x, b.y));
+          
+          if (this.store.useLaserPointer()) {
+            const target = clickedCats[0];
+            target.destroy();
+            this.showToast('Zapped! ⚡');
+            this.refreshConsumablesHud();
+          }
+        }
+        
+        this.isTargetingLaser = false;
+        this.laserButton.container.setAlpha(1);
+        this.suppressNextDrop = true;
         return;
       }
 
@@ -943,7 +1000,7 @@ export class GameScene extends Phaser.Scene {
   }
 
   private refreshScoreText() {
-    this.scoreValueText.setText(`SCORE ${this.score.score}`);
+    this.scoreValueText.setText(`SCORE ${this.score.score} (x${this.quests.scoreMultiplier.toFixed(1)})`);
     this.refreshTargetHud();
   }
 
@@ -988,6 +1045,82 @@ export class GameScene extends Phaser.Scene {
     this.aimGuide.lineBetween(this.dropPreviewX, y + radius, this.dropPreviewX, guideBottom);
   }
 
+  private refreshConsumablesHud() {
+    if (this.catnipButton) this.catnipButton.setLabel(`x${this.store.catnip}`);
+    if (this.laserButton) this.laserButton.setLabel(`x${this.store.laserPointer}`);
+  }
+
+  private buildMissionTracker() {
+    this.missionTrackerContainer = this.add.container(10, PANEL_TOP + 55);
+    
+    // Background panel for visibility
+    const bg = this.add.rectangle(0, 0, 140, 75, 0xfff8ee, 0.8).setOrigin(0, 0);
+    bg.setStrokeStyle(2, 0xd8c7ae);
+    this.missionTrackerContainer.add(bg);
+
+    const title = this.add.text(5, 5, 'MISSIONS', {
+      fontFamily: FONT_FAMILY,
+      fontSize: '12px',
+      color: '#b84a26',
+      fontStyle: '900'
+    });
+    this.missionTrackerContainer.add(title);
+
+    for (let i = 0; i < 3; i++) {
+      const lbl = this.add.text(5, 22 + (i * 15), '', {
+        fontFamily: UI_FONT_FAMILY,
+        fontSize: '11px',
+        color: '#3a2b22',
+        fontStyle: '700'
+      });
+      this.missionTrackerLabels.push(lbl);
+      this.missionTrackerContainer.add(lbl);
+    }
+    this.missionTrackerContainer.setDepth(100);
+  }
+
+  private refreshMissionTracker() {
+    const quests = this.quests.getTodaysQuests();
+    quests.forEach((q, i) => {
+      if (this.missionTrackerLabels[i]) {
+        const text = q.completed ? '✅ Done' : `${q.progress}/${q.target}`;
+        this.missionTrackerLabels[i].setText(`${q.icon} ${text}`);
+      }
+    });
+  }
+
+  private useCatnip() {
+    if (this.isGameOver || this.isPaused || this.store.catnip <= 0) return;
+    if (this.lastDroppedCat && this.lastDroppedCat.active) {
+      if (this.store.useCatnip()) {
+        // Revert the drop
+        this.dropLevel = this.lastDroppedCat.level;
+        this.dropIsGolden = this.lastDroppedCat.isGolden;
+        this.updateDropPreview();
+        this.lastDroppedCat.destroy();
+        this.lastDroppedCat = null;
+        this.canDrop = true; // reset cooldown if any
+        this.refreshConsumablesHud();
+        this.showToast('Undo! ⏪');
+      }
+    } else {
+      this.showToast('Cannot undo now!');
+    }
+  }
+
+  private useLaserPointer() {
+    if (this.isGameOver || this.isPaused || this.store.laserPointer <= 0) return;
+    if (this.isTargetingLaser) {
+      // Cancel targeting
+      this.isTargetingLaser = false;
+      this.laserButton.container.setAlpha(1);
+    } else {
+      this.isTargetingLaser = true;
+      this.laserButton.container.setAlpha(0.5);
+      this.showToast('Tap a cat to zap! ⚡');
+    }
+  }
+
   /** Drops the currently-hovering cat at its aimed position, then rolls a fresh one to hover next. */
   private commitDrop() {
     if (!this.canDrop) {
@@ -998,7 +1131,7 @@ export class GameScene extends Phaser.Scene {
     const isGolden = this.dropIsGolden;
     const radius = getCatData(level).radius;
 
-    new Cat(
+    this.lastDroppedCat = new Cat(
       this.matter.world,
       this.dropPreviewX,
       CONTAINER_TOP + radius + 4,
@@ -1112,6 +1245,15 @@ export class GameScene extends Phaser.Scene {
   private openPause() {
     this.isPaused = true;
     this.matter.world.pause();
+
+    const activeQuests = this.quests.getTodaysQuests();
+    this.pauseQuestLabels.forEach((label, i) => {
+      const q = activeQuests[i];
+      if (q) {
+        label.setText(`${q.icon} ${q.name}: ${q.progress}/${q.target}`);
+      }
+    });
+
     this.pauseContainer.setVisible(true);
     setContainerInteractive(this.pauseContainer, true);
     this.pushModalHistoryEntry();
@@ -1223,7 +1365,7 @@ export class GameScene extends Phaser.Scene {
     const centerX = GAME_WIDTH / 2;
     const centerY = GAME_HEIGHT / 2;
     const overlayBg = this.add.rectangle(0, 0, GAME_WIDTH, GAME_HEIGHT, 0x1a1410, 0.85).setOrigin(0, 0);
-    const panel = createPanel(this, centerX, centerY, 300, 560, { radius: 28 });
+    const panel = createPanel(this, centerX, centerY, 300, 660, { radius: 28 });
 
     const title = this.add
       .text(centerX, centerY - 150, '⏸ Paused', {
@@ -1280,6 +1422,26 @@ export class GameScene extends Phaser.Scene {
       },
     });
 
+    const activeQuests = this.quests.getTodaysQuests();
+    const questsTitle = this.add.text(centerX, centerY + 265, '📜 Active Missions', {
+      fontFamily: FONT_FAMILY,
+      fontSize: '18px',
+      color: '#b84a26',
+      fontStyle: 'bold'
+    }).setOrigin(0.5);
+
+    const questLabels: Phaser.GameObjects.Text[] = [];
+    activeQuests.forEach((q, i) => {
+      const label = this.add.text(centerX, centerY + 290 + (i * 20), `${q.icon} ${q.name}: ${q.progress}/${q.target}`, {
+        fontFamily: UI_FONT_FAMILY,
+        fontSize: '14px',
+        color: '#3a2b22'
+      }).setOrigin(0.5);
+      questLabels.push(label);
+    });
+
+    this.pauseQuestLabels = questLabels;
+
     const container = this.add.container(0, 0, [
       overlayBg,
       panel,
@@ -1290,6 +1452,8 @@ export class GameScene extends Phaser.Scene {
       hapticsBtn.container,
       restart.container,
       menu.container,
+      questsTitle,
+      ...questLabels,
     ]);
     container.setDepth(1000);
     container.setVisible(false);
@@ -1975,6 +2139,7 @@ export class GameScene extends Phaser.Scene {
    * the overwhelmingly common case — most merges don't complete anything) costs nothing more
    * than the one null check. */
   private handleQuestProgress(completed: ActiveQuest | null) {
+    this.refreshMissionTracker();
     if (!completed) {
       return;
     }
@@ -2141,7 +2306,8 @@ export class GameScene extends Phaser.Scene {
     zoomPunch?: boolean;
   }) {
     const { tintColor, textColor, title: titleStr, subtitle, bonus, zoomPunch = true } = opts;
-    this.score.add(bonus);
+    const finalBonus = Math.round(bonus * this.quests.scoreMultiplier);
+    this.score.add(finalBonus);
     this.refreshScoreText();
 
     const darken = this.add.rectangle(0, 0, GAME_WIDTH, GAME_HEIGHT, 0x000000, 0).setOrigin(0, 0).setDepth(900);
@@ -2389,7 +2555,8 @@ export class GameScene extends Phaser.Scene {
 
   /** Rewards surviving a real scare — the board clearing the danger line after a meaningful close call. */
   private showClutchSave() {
-    this.score.add(CLUTCH_SAVE_BONUS);
+    const clutchBonus = Math.round(CLUTCH_SAVE_BONUS * this.quests.scoreMultiplier);
+    this.score.add(clutchBonus);
     this.refreshScoreText();
     this.audio.playClutchSave();
     // Delayed rather than fired immediately: the achievement banner renders at nearly the same
@@ -3117,7 +3284,8 @@ export class GameScene extends Phaser.Scene {
         if (!cat.active) {
           return; // could already be gone — destroyed by something else in the same frozen beat
         }
-        this.score.add(consolation);
+        const finalConsolation = Math.round(consolation * this.quests.scoreMultiplier);
+        this.score.add(finalConsolation);
         this.refreshScoreText();
         this.spawnVaporizePuff(cat.x, cat.y);
         cat.destroy();
@@ -3140,3 +3308,4 @@ export class GameScene extends Phaser.Scene {
     });
   }
 }
+

@@ -56,6 +56,7 @@ interface QuestRecord {
   date: string;
   questIds: string[];
   progress: Record<string, number>;
+  lifetimeCompleted?: number;
 }
 
 /**
@@ -74,6 +75,10 @@ export class QuestSystem {
    * unchanged without needing to know about ad-quests at all. */
   constructor(includeAdQuests = false) {
     this.record = QuestSystem.load(includeAdQuests);
+  }
+
+  get scoreMultiplier(): number {
+    return 1.0 + (this.record.lifetimeCompleted || 0) * 0.1;
   }
 
   getTodaysQuests(): ActiveQuest[] {
@@ -132,6 +137,7 @@ export class QuestSystem {
       const after = cumulative ? before + value : Math.max(before, value);
       this.record.progress[id] = after;
       if (after >= template.target && before < template.target) {
+        this.record.lifetimeCompleted = (this.record.lifetimeCompleted || 0) + 1;
         justCompleted = { ...template, progress: after, completed: true };
       }
     }
@@ -149,28 +155,23 @@ export class QuestSystem {
 
   private static load(includeAdQuests: boolean): QuestRecord {
     const today = todayKey();
+    let oldLifetime = 0;
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
       if (raw) {
         const parsed = JSON.parse(raw) as QuestRecord;
+        oldLifetime = parsed.lifetimeCompleted || 0;
         if (parsed.date === today && Array.isArray(parsed.questIds)) {
-          return parsed;
+          return { ...parsed, lifetimeCompleted: oldLifetime };
         }
       }
     } catch {
       // Fall through to a fresh day below.
     }
-    return QuestSystem.freshRecord(today, includeAdQuests);
+    return QuestSystem.freshRecord(today, includeAdQuests, oldLifetime);
   }
 
-  /** Picks QUESTS_PER_DAY distinct templates via the same seeded-RNG approach as the Daily
-   * Challenge's modifier — a Fisher-Yates-style draw-without-replacement from the pool, seeded off
-   * today's date (plus a distinguishing suffix, so this doesn't happen to draw in lockstep with
-   * anything else that also seeds off the bare date string). Ad-quests are filtered out of the
-   * pool entirely first when `includeAdQuests` is false, rather than drawn-then-skipped — keeps
-   * every player's remaining quest count and odds identical to what they'd be if ad-quests didn't
-   * exist for them at all, instead of quietly shrinking their day to 2 quests. */
-  private static freshRecord(today: string, includeAdQuests: boolean): QuestRecord {
+  private static freshRecord(today: string, includeAdQuests: boolean, lifetimeCompleted: number): QuestRecord {
     const rng = createSeededRNG(`${today}:quests:${hashString(today)}`);
     const pool = QUEST_POOL.filter((q) => includeAdQuests || q.type !== AD_QUEST_TYPE);
     const questIds: string[] = [];
@@ -180,6 +181,6 @@ export class QuestSystem {
       questIds.push(pool[index].id);
       pool.splice(index, 1);
     }
-    return { date: today, questIds, progress: {} };
+    return { date: today, questIds, progress: {}, lifetimeCompleted };
   }
 }
