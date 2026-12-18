@@ -316,6 +316,15 @@ export class GameScene extends Phaser.Scene {
   }
 
   create() {
+    // restart()/scene.start() reuse this Scene object, so class-field initializers only ever run
+    // once — these lists still held the PREVIOUS run's (now destroyed) Text objects when the second
+    // run's create() reached handleQuestProgress() -> refreshMissionTracker() near the top, which
+    // called setText() on a destroyed Text and threw. create() died there, so the Menu's Play
+    // button (and everything after it) appeared dead after one finished game. Cleared before
+    // anything in create() can touch them; buildMissionTracker()/buildPauseOverlay() refill them.
+    this.missionTrackerLabels = [];
+    this.pauseQuestLabels = [];
+    this.lastDroppedCat = null;
     this.prefersReducedMotion =
       typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     this.isPaused = false;
@@ -1084,9 +1093,12 @@ export class GameScene extends Phaser.Scene {
   private refreshMissionTracker() {
     const quests = this.quests.getTodaysQuests();
     quests.forEach((q, i) => {
-      if (this.missionTrackerLabels[i]) {
+      const label = this.missionTrackerLabels[i];
+      // `active` is false once a Text has been destroyed (scene torn down by a restart) — belt and
+      // braces next to the reset in create(), since setText() on a destroyed Text throws.
+      if (label && label.active) {
         const text = q.completed ? '✅ Done' : `${q.progress}/${q.target}`;
-        this.missionTrackerLabels[i].setText(`${q.icon} ${text}`);
+        label.setText(`${q.icon} ${text}`);
       }
     });
   }
