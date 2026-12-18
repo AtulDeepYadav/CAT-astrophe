@@ -241,7 +241,16 @@ export class GameScene extends Phaser.Scene {
   private catnipButton!: { container: Phaser.GameObjects.Container; setLabel: (s: string) => void };
   private laserButton!: { container: Phaser.GameObjects.Container; setLabel: (s: string) => void };
   private missionTrackerContainer!: Phaser.GameObjects.Container;
-  private missionTrackerLabels: Phaser.GameObjects.Text[] = [];
+  private missionPillText?: Phaser.GameObjects.Text;
+  /** The cat after the one currently hovering — rolled ahead so the header can show it. */
+  private nextLevel = 1;
+  private nextIsGolden = false;
+  private nextPreviewImage?: Phaser.GameObjects.Image;
+  private nextPreviewRing?: Phaser.GameObjects.Arc;
+  /** Best score as it stood when this run began — ScoreSystem bumps `best` live on every merge, so
+   * by the time a run passes its old record `best` already equals `score` and can't say "new". */
+  private runStartBest = 0;
+  private newBestAnnouncedThisRun = false;
   private isTargetingLaser = false;
   private lastDroppedCat: Cat | null = null;
   
@@ -322,7 +331,9 @@ export class GameScene extends Phaser.Scene {
     // called setText() on a destroyed Text and threw. create() died there, so the Menu's Play
     // button (and everything after it) appeared dead after one finished game. Cleared before
     // anything in create() can touch them; buildMissionTracker()/buildPauseOverlay() refill them.
-    this.missionTrackerLabels = [];
+    this.missionPillText = undefined;
+    this.nextPreviewImage = undefined;
+    this.nextPreviewRing = undefined;
     this.pauseQuestLabels = [];
     this.lastDroppedCat = null;
     this.prefersReducedMotion =
@@ -344,6 +355,8 @@ export class GameScene extends Phaser.Scene {
     this.audio.setSfxMuted(this.settings.sfxMuted);
     ensureAmbientMusic(this, this.settings.musicMuted);
     this.score.reset();
+    this.runStartBest = this.score.best;
+    this.newBestAnnouncedThisRun = false;
     // Fresh instances each run (restart() reuses this Scene object rather than reconstructing it,
     // so these need a hard reset the way `score` gets via .reset() — ScoreSystem keeps `best`
     // across runs on purpose, these two have nothing worth carrying over).
@@ -498,7 +511,11 @@ export class GameScene extends Phaser.Scene {
     const rolled = this.rollLevel();
     this.dropLevel = rolled.level;
     this.dropIsGolden = rolled.isGolden;
+    const rolledNext = this.rollLevel();
+    this.nextLevel = rolledNext.level;
+    this.nextIsGolden = rolledNext.isGolden;
     this.updateDropPreview();
+    this.updateNextPreview();
     this.updateDropPreviewPosition(this.dropPreviewX);
 
     this.gameOverContainer = this.buildGameOverOverlay();
@@ -552,6 +569,29 @@ export class GameScene extends Phaser.Scene {
           this.showToast(`🎯 Target beaten! (${this.targetScore})`);
           this.spawnCelebrationBurst(x, y);
           this.refreshTargetHud();
+        }
+        // The header's BEST tracks the score live, so passing the old record changes nothing the
+        // eye can catch — it just reads "BEST 4200" next to "SCORE 4200". Call it out once, the
+        // moment it happens (the Game Over banner still covers the final result). Not for a
+        // player's very first run (anything beats 0) or Challenge mode, whose HUD is about the
+        // friend's target rather than the personal best.
+        if (
+          !this.newBestAnnouncedThisRun &&
+          this.mode !== 'challenge' &&
+          this.runStartBest > 0 &&
+          this.score.score > this.runStartBest
+        ) {
+          this.newBestAnnouncedThisRun = true;
+          this.showCelebrationBanner({
+            portraitEmoji: '🏆',
+            eyebrow: 'NEW PERSONAL BEST',
+            title: `${this.score.score}!`,
+            accentColor: 0xffd873,
+            // Below the discovery/achievement banners' spot so both can be up at once.
+            yOffset: 78,
+          });
+          this.spawnCelebrationBurst(GAME_WIDTH / 2, CONTAINER_TOP + 150);
+          this.vibrate([40, 40, 40, 40, 120]);
         }
         this.audio.playMergeTone(newLevel);
         // Scales with combo the same way the popup's screen shake does — a short tap for a
@@ -831,6 +871,26 @@ export class GameScene extends Phaser.Scene {
       radius: this.pauseButtonBounds.radius,
       theme: 'light',
     });
+
+    // "NEXT" badge in the empty stretch between the Big Cats count and the title. In the header
+    // (not the arena) on purpose: anything inside the arena sits in the drop lane and hides the
+    // hovering cat when it's aimed that way. The hovering cat already shows what falls NOW; this
+    // shows what falls after it, which is what lets a player plan a merge a drop ahead.
+    const nextX = 92;
+    const nextY = HEADER_TEXT_HEIGHT / 2 + 3;
+    this.add
+      .text(nextX, 7, 'NEXT', {
+        fontFamily: UI_FONT_FAMILY,
+        fontSize: '9px',
+        color: '#3a2b22',
+        fontStyle: '800',
+        stroke: '#fdf6ec',
+        strokeThickness: 3,
+      })
+      .setOrigin(0.5)
+      .setDepth(51);
+    this.nextPreviewRing = this.add.circle(nextX, nextY, 19, 0xfff6e8, 0.92).setStrokeStyle(2, 0xb8860b, 1).setDepth(50);
+    this.nextPreviewImage = this.add.image(nextX, nextY, textureKeyForLevel(1)).setDepth(51);
   }
 
   private refreshBigCatText() {
@@ -1030,6 +1090,22 @@ export class GameScene extends Phaser.Scene {
   }
 
   /** Syncs the hovering arena preview to `dropLevel`/`dropIsGolden` — the cat about to be dropped. */
+  /** Header badge showing the cat that will be hovering after this one. */
+  private updateNextPreview() {
+    if (!this.nextPreviewImage || !this.nextPreviewRing) {
+      return;
+    }
+    this.nextPreviewImage.setTexture(textureKeyForLevel(this.nextLevel, this.cosmetics.getSelectedThemeId()));
+    this.nextPreviewImage.setScale(30 / Math.max(this.nextPreviewImage.width, this.nextPreviewImage.height));
+    // A Golden Cat gets a gold ring in the player's chosen glow color so "next is golden" reads
+    // at a glance — the same cue the hovering cat's glow gives.
+    this.nextPreviewRing.setStrokeStyle(
+      this.nextIsGolden ? 3 : 2,
+      this.nextIsGolden ? this.cosmetics.getSelectedColor() : 0xb8860b,
+      1,
+    );
+  }
+
   private updateDropPreview() {
     this.dropPreviewImage.setTexture(textureKeyForLevel(this.dropLevel, this.cosmetics.getSelectedThemeId()));
     const radius = getCatData(this.dropLevel).radius;
@@ -1061,56 +1137,55 @@ export class GameScene extends Phaser.Scene {
     if (this.laserButton) this.laserButton.setLabel(`x${this.store.laserPointer}`);
   }
 
+  /**
+   * Compact "📜 done/total" pill in the otherwise-empty middle of the score bar. This used to be a
+   * 150x88 box with all three missions sitting inside the arena's top-left corner — directly in the
+   * drop lane, so the hovering cat vanished behind it whenever it was aimed left. The score bar is
+   * outside the arena, so nothing here can ever cover a cat; the per-mission progress lives in the
+   * Pause screen and the Missions menu, and completions still announce themselves with a toast.
+   */
   private buildMissionTracker() {
-    this.missionTrackerContainer = this.add.container(10, PANEL_TOP + 55);
-    
-    // Background panel for visibility
-    const bg = this.add.rectangle(0, 0, 150, 88, 0xfff8ee, 0.85).setOrigin(0, 0);
-    bg.setStrokeStyle(2, 0xd8c7ae);
-    this.missionTrackerContainer.add(bg);
-
-    const title = this.add.text(6, 5, 'MISSIONS', {
-      fontFamily: FONT_FAMILY,
-      fontSize: '13px',
-      color: '#b84a26',
-      fontStyle: '900'
-    });
-    this.missionTrackerContainer.add(title);
-
-    for (let i = 0; i < 3; i++) {
-      const lbl = this.add.text(6, 24 + (i * 20), '', {
+    const x = 262;
+    const y = PANEL_TOP + 17;
+    this.missionTrackerContainer = this.add.container(x, y);
+    const bg = this.add.rectangle(0, 0, 66, 24, 0xfff8ee, 0.9).setStrokeStyle(2, 0xb8860b, 1);
+    this.missionPillText = this.add
+      .text(0, 0, '', {
         fontFamily: UI_FONT_FAMILY,
         fontSize: '14px',
-        color: '#3a2b22',
-        fontStyle: '700'
-      });
-      this.missionTrackerLabels.push(lbl);
-      this.missionTrackerContainer.add(lbl);
-    }
+        color: '#b84a26',
+        fontStyle: '800',
+      })
+      .setOrigin(0.5);
+    this.missionTrackerContainer.add([bg, this.missionPillText]);
     this.missionTrackerContainer.setDepth(100);
   }
 
   private refreshMissionTracker() {
+    const text = this.missionPillText;
+    // `active` is false once a Text has been destroyed (scene torn down by a restart) — setText()
+    // on a destroyed Text throws, which once aborted create() and froze the Menu (see create()).
+    if (!text || !text.active) {
+      return;
+    }
     const quests = this.quests.getTodaysQuests();
-    quests.forEach((q, i) => {
-      const label = this.missionTrackerLabels[i];
-      // `active` is false once a Text has been destroyed (scene torn down by a restart) — belt and
-      // braces next to the reset in create(), since setText() on a destroyed Text throws.
-      if (label && label.active) {
-        const text = q.completed ? '✅ Done' : `${q.progress}/${q.target}`;
-        label.setText(`${q.icon} ${text}`);
-      }
-    });
+    const done = quests.filter((q) => q.completed).length;
+    text.setText(`📜 ${done}/${quests.length}`);
+    text.setColor(done === quests.length ? '#5a9c3f' : '#b84a26');
   }
 
   private useCatnip() {
     if (this.isGameOver || this.isPaused || this.store.catnip <= 0) return;
     if (this.lastDroppedCat && this.lastDroppedCat.active) {
       if (this.store.useCatnip()) {
-        // Revert the drop
+        // Revert the drop. The cat that had been promoted to hovering goes back to being "next"
+        // (the one queued behind it is discarded) so an undo doesn't eat a cat out of the queue.
+        this.nextLevel = this.dropLevel;
+        this.nextIsGolden = this.dropIsGolden;
         this.dropLevel = this.lastDroppedCat.level;
         this.dropIsGolden = this.lastDroppedCat.isGolden;
         this.updateDropPreview();
+        this.updateNextPreview();
         this.lastDroppedCat.destroy();
         this.lastDroppedCat = null;
         this.canDrop = true; // reset cooldown if any
@@ -1155,10 +1230,16 @@ export class GameScene extends Phaser.Scene {
       this.cosmetics.getSelectedThemeId(),
     );
 
-    const rolled = this.rollLevel();
-    this.dropLevel = rolled.level;
-    this.dropIsGolden = rolled.isGolden;
+    // The queued "next" cat becomes the hovering one and a fresh one is rolled behind it. Rolls are
+    // still consumed from the seeded RNG strictly in order (r1, r2, r3...), so Daily/Challenge
+    // runs deal exactly the same sequence of cats as before the preview existed.
+    this.dropLevel = this.nextLevel;
+    this.dropIsGolden = this.nextIsGolden;
+    const upcoming = this.rollLevel();
+    this.nextLevel = upcoming.level;
+    this.nextIsGolden = upcoming.isGolden;
     this.updateDropPreview();
+    this.updateNextPreview();
     this.updateDropPreviewPosition(this.dropPreviewX);
 
     this.canDrop = false;
@@ -2208,8 +2289,10 @@ export class GameScene extends Phaser.Scene {
     title: string;
     accentColor: number;
     holdMs?: number;
+    /** Shifts the banner down from its default spot, for when two can be on screen together. */
+    yOffset?: number;
   }) {
-    const { portraitTextureKey, portraitEmoji, eyebrow, title, accentColor, holdMs = 1300 } = opts;
+    const { portraitTextureKey, portraitEmoji, eyebrow, title, accentColor, holdMs = 1300, yOffset = 0 } = opts;
     const accentHex = `#${accentColor.toString(16).padStart(6, '0')}`;
     const width = 260;
     const textX = -width / 2 + 62;
@@ -2259,7 +2342,7 @@ export class GameScene extends Phaser.Scene {
 
     children.push(eyebrowText, titleText);
 
-    const banner = this.add.container(GAME_WIDTH / 2, CONTAINER_TOP + 74, children);
+    const banner = this.add.container(GAME_WIDTH / 2, CONTAINER_TOP + 74 + yOffset, children);
     banner.setDepth(600);
     banner.setScale(0.5);
     banner.setAlpha(0);

@@ -33,8 +33,15 @@ export const CONTAINER_RIGHT = PANEL_RIGHT - WALL_THICKNESS;
 export const CONTAINER_TOP = PANEL_DIVIDER_Y;
 export const CONTAINER_FLOOR = PANEL_BOTTOM - WALL_THICKNESS;
 
-/** Danger line y-position — cats resting above this for too long end the game. */
-export const DANGER_LINE_Y = CONTAINER_TOP + 30;
+/** Danger line y-position — cats resting above this for too long end the game.
+ *
+ * Sits 90px below the arena's top edge (~12.5% of its 722px height). It used to be 30px (~4%),
+ * which meant the board had to be filled almost to the very top before anything counted as
+ * danger — outside playtesters (and a random-dropping bot) went minutes without ever feeling at
+ * risk. Suika-style games put this line around 12-18% down. The Daily Challenge's "Double Danger"
+ * modifier still shifts it a further 80px on top of this. One constant to retune: raise it to be
+ * harsher, lower it to relax the game. */
+export const DANGER_LINE_Y = CONTAINER_TOP + 90;
 
 /** 'zen' skips the danger line/game-over entirely; 'daily' applies that day's seeded modifier
  * (see dailyChallenges.ts) on top of otherwise-normal rules. 'challenge' uses a specific URL seed. */
