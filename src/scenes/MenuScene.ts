@@ -879,9 +879,11 @@ export class MenuScene extends Phaser.Scene {
       
       const dayText = this.add.text(centerX - 100, y, `Day ${i}`, bodyTextStyle({ fontSize: '16px', fontStyle: '800', color: isPast ? '#999' : '#3a2b22' })).setOrigin(0, 0.5);
       
-      let rewardTextStr = `+${i * 5} 🐟`;
-      if (i === 7) rewardTextStr = 'Skin Unlock!';
-      
+      // Matches StreakSystem's real payout (streak day * FISH_PER_DAY, capped at day 7) — Day 7
+      // used to read "Skin Unlock!", a reward that never existed (no skins ship), while the
+      // player was actually paid 35 Fish.
+      const rewardTextStr = `+${i * 5} 🐟`;
+
       const rewardText = this.add.text(centerX + 100, y, isPast ? '✅' : rewardTextStr, bodyTextStyle({ fontSize: '16px', fontStyle: '800', color: isPast ? '#5a9c3f' : '#b84a26' })).setOrigin(1, 0.5);
       
       elements.push(rowBg, dayText, rewardText);
