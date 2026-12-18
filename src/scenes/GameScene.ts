@@ -235,6 +235,8 @@ export class GameScene extends Phaser.Scene {
   private dangerLine!: DangerLineSystem;
   private idleSystem!: IdleSystem;
   private pauseQuestLabels: Phaser.GameObjects.Text[] = [];
+  /** Disarms the Pause menu's "tap Menu again to leave" confirmation (set in buildPauseOverlay). */
+  private resetMenuConfirm: () => void = () => {};
   private store = new StoreSystem();
   private catnipButton!: { container: Phaser.GameObjects.Container; setLabel: (s: string) => void };
   private laserButton!: { container: Phaser.GameObjects.Container; setLabel: (s: string) => void };
@@ -1054,22 +1056,22 @@ export class GameScene extends Phaser.Scene {
     this.missionTrackerContainer = this.add.container(10, PANEL_TOP + 55);
     
     // Background panel for visibility
-    const bg = this.add.rectangle(0, 0, 140, 75, 0xfff8ee, 0.8).setOrigin(0, 0);
+    const bg = this.add.rectangle(0, 0, 150, 88, 0xfff8ee, 0.85).setOrigin(0, 0);
     bg.setStrokeStyle(2, 0xd8c7ae);
     this.missionTrackerContainer.add(bg);
 
-    const title = this.add.text(5, 5, 'MISSIONS', {
+    const title = this.add.text(6, 5, 'MISSIONS', {
       fontFamily: FONT_FAMILY,
-      fontSize: '12px',
+      fontSize: '13px',
       color: '#b84a26',
       fontStyle: '900'
     });
     this.missionTrackerContainer.add(title);
 
     for (let i = 0; i < 3; i++) {
-      const lbl = this.add.text(5, 22 + (i * 15), '', {
+      const lbl = this.add.text(6, 24 + (i * 20), '', {
         fontFamily: UI_FONT_FAMILY,
-        fontSize: '11px',
+        fontSize: '14px',
         color: '#3a2b22',
         fontStyle: '700'
       });
@@ -1245,6 +1247,7 @@ export class GameScene extends Phaser.Scene {
   private openPause() {
     this.isPaused = true;
     this.matter.world.pause();
+    this.resetMenuConfirm();
 
     const activeQuests = this.quests.getTodaysQuests();
     this.pauseQuestLabels.forEach((label, i) => {
@@ -1365,10 +1368,13 @@ export class GameScene extends Phaser.Scene {
     const centerX = GAME_WIDTH / 2;
     const centerY = GAME_HEIGHT / 2;
     const overlayBg = this.add.rectangle(0, 0, GAME_WIDTH, GAME_HEIGHT, 0x1a1410, 0.85).setOrigin(0, 0);
-    const panel = createPanel(this, centerX, centerY, 300, 660, { radius: 28 });
+    // Panel is centered on the content (title..last mission line), not on the screen: it was 660 tall
+    // and centered on centerY while the content only spans ~480px starting near the top, which left
+    // ~180px of dead space above the title and pushed the last mission line off the bottom edge.
+    const panel = createPanel(this, centerX, centerY + 35, 300, 550, { radius: 28 });
 
     const title = this.add
-      .text(centerX, centerY - 150, '⏸ Paused', {
+      .text(centerX, centerY - 200, '⏸ Paused', {
         fontFamily: FONT_FAMILY,
         fontSize: '28px',
         fontStyle: '800',
@@ -1376,14 +1382,14 @@ export class GameScene extends Phaser.Scene {
       })
       .setOrigin(0.5);
 
-    const resume = createButton(this, centerX, centerY - 70, '▶  Resume', THEME.primary, {
+    const resume = createButton(this, centerX, centerY - 120, '▶  Resume', THEME.primary, {
       minWidth: 220,
       onTap: () => this.closePause(),
     });
     const musicBtn = createButton(
       this,
       centerX,
-      centerY - 5,
+      centerY - 55,
       this.settings.musicMuted ? '🔇 Music: Off' : '🎵 Music: On',
       THEME.info,
       { fontSize: 17, minWidth: 220, onTap: () => this.toggleMusicMuted() },
@@ -1392,7 +1398,7 @@ export class GameScene extends Phaser.Scene {
     const sfxBtn = createButton(
       this,
       centerX,
-      centerY + 50,
+      centerY,
       this.settings.sfxMuted ? '🔇 SFX: Off' : '🔊 SFX: On',
       THEME.info,
       { fontSize: 17, minWidth: 220, onTap: () => this.toggleSfxMuted() },
@@ -1401,29 +1407,45 @@ export class GameScene extends Phaser.Scene {
     const hapticsBtn = createButton(
       this,
       centerX,
-      centerY + 105,
+      centerY + 55,
       this.settings.hapticsEnabled ? '📳 Haptics: On' : '📴 Haptics: Off',
       THEME.info,
       { fontSize: 17, minWidth: 220, onTap: () => this.toggleHaptics() },
     );
     this.setHapticsButtonLabel = hapticsBtn.setLabel;
-    const restart = createButton(this, centerX, centerY + 160, '↻  Restart', THEME.gold, {
+    const restart = createButton(this, centerX, centerY + 110, '↻  Restart', THEME.gold, {
       minWidth: 220,
       onTap: () => {
         this.closePause();
         this.scene.restart(this.restartData());
       },
     });
-    const menu = createButton(this, centerX, centerY + 215, '🏠  Menu', THEME.calm, {
+    // Leaving to the Menu throws the run away, and it used to do that on a single stray tap. Two-tap
+    // confirm (first tap arms it and says so, second within 2.5s leaves) instead of a whole extra
+    // dialog — and skipped entirely on an empty board, where there's nothing to lose.
+    let menuConfirmArmed = false;
+    let menuConfirmTimer: Phaser.Time.TimerEvent | undefined;
+    const menu = createButton(this, centerX, centerY + 165, '🏠  Menu', THEME.calm, {
       minWidth: 220,
       onTap: () => {
-        this.closePause();
-        this.scene.start('Menu');
+        if (this.score.score <= 0 || menuConfirmArmed) {
+          this.closePause();
+          this.scene.start('Menu');
+          return;
+        }
+        menuConfirmArmed = true;
+        menu.setLabel('⚠  Tap again to leave');
+        menuConfirmTimer = this.time.delayedCall(2500, () => this.resetMenuConfirm());
       },
     });
+    this.resetMenuConfirm = () => {
+      menuConfirmArmed = false;
+      menuConfirmTimer?.remove(false);
+      menu.setLabel('🏠  Menu');
+    };
 
     const activeQuests = this.quests.getTodaysQuests();
-    const questsTitle = this.add.text(centerX, centerY + 265, '📜 Active Missions', {
+    const questsTitle = this.add.text(centerX, centerY + 215, '📜 Active Missions', {
       fontFamily: FONT_FAMILY,
       fontSize: '18px',
       color: '#b84a26',
@@ -1432,7 +1454,7 @@ export class GameScene extends Phaser.Scene {
 
     const questLabels: Phaser.GameObjects.Text[] = [];
     activeQuests.forEach((q, i) => {
-      const label = this.add.text(centerX, centerY + 290 + (i * 20), `${q.icon} ${q.name}: ${q.progress}/${q.target}`, {
+      const label = this.add.text(centerX, centerY + 240 + (i * 20), `${q.icon} ${q.name}: ${q.progress}/${q.target}`, {
         fontFamily: UI_FONT_FAMILY,
         fontSize: '14px',
         color: '#3a2b22'

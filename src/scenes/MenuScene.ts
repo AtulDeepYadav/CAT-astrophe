@@ -21,6 +21,16 @@ import { ensureAmbientMusic, setMusicMuted } from '../systems/MusicSystem';
 import { THEME, bodyTextStyle, createButton, createIconButton, createPanel, setContainerInteractive } from '../ui/uiKit';
 import { monetization } from '../systems/MonetizationSystem';
 
+/** The public site these pages are served from. Inside the Android app the WebView's own origin is
+ * https://localhost (the bundled copy of the game), where a relative '/terms.html' would either do
+ * nothing or load a localhost page in place of opening a browser — and Play requires the policy to
+ * be reachable at a real public URL anyway. On web, plain relative links keep working. */
+const PUBLIC_SITE = 'https://cat-astrophe-rouge.vercel.app';
+
+function publicPageUrl(path: string): string {
+  return monetization.isNative ? `${PUBLIC_SITE}${path}` : path;
+}
+
 export class MenuScene extends Phaser.Scene {
   private leaderboardContainer!: Phaser.GameObjects.Container;
   private storeContainer!: Phaser.GameObjects.Container;
@@ -118,7 +128,7 @@ export class MenuScene extends Phaser.Scene {
     }
 
     this.add.existing(
-      createButton(this, GAME_WIDTH / 2, 280, '▶  Play', THEME.primary, {
+      createButton(this, GAME_WIDTH / 2, 250, '▶  Play', THEME.primary, {
         fontSize: 21,
         minWidth: 220,
         depth: 10,
@@ -130,7 +140,7 @@ export class MenuScene extends Phaser.Scene {
       ? `📅 Daily: ${modifier.name}  (best ${daily.bestScoreToday})`
       : `📅 Daily: ${modifier.name}`;
     this.add.existing(
-      createButton(this, GAME_WIDTH / 2, 350, dailyLabel, THEME.info, {
+      createButton(this, GAME_WIDTH / 2, 308, dailyLabel, THEME.info, {
         fontSize: 15,
         minWidth: 220,
         depth: 10,
@@ -139,7 +149,7 @@ export class MenuScene extends Phaser.Scene {
     );
 
     this.add.existing(
-      createButton(this, GAME_WIDTH / 2, 420, '🌙  Zen Mode', THEME.calm, {
+      createButton(this, GAME_WIDTH / 2, 366, '🌙  Zen Mode', THEME.calm, {
         fontSize: 19,
         minWidth: 220,
         depth: 10,
@@ -148,7 +158,7 @@ export class MenuScene extends Phaser.Scene {
     );
 
     this.add.existing(
-      createButton(this, GAME_WIDTH / 2, 490, '🏆  Leaderboard', THEME.gold, {
+      createButton(this, GAME_WIDTH / 2, 424, '🏆  Leaderboard', THEME.gold, {
         fontSize: 19,
         minWidth: 220,
         depth: 10,
@@ -157,7 +167,7 @@ export class MenuScene extends Phaser.Scene {
     );
 
     this.add.existing(
-      createButton(this, GAME_WIDTH / 2, 560, '🏪  Store', THEME.gold, {
+      createButton(this, GAME_WIDTH / 2, 482, '🏪  Store', THEME.gold, {
         fontSize: 19,
         minWidth: 220,
         depth: 10,
@@ -166,7 +176,7 @@ export class MenuScene extends Phaser.Scene {
     );
 
     this.add.existing(
-      createButton(this, GAME_WIDTH / 2, 630, '📋  Missions', THEME.info, {
+      createButton(this, GAME_WIDTH / 2, 540, '📋  Missions', THEME.info, {
         fontSize: 19,
         minWidth: 220,
         depth: 10,
@@ -243,16 +253,16 @@ export class MenuScene extends Phaser.Scene {
     // needs to be reachable from inside the app too. Opens in a new tab so the running game
     // (and anything mid-round) isn't disrupted by navigating away from it.
     const tosLink = this.add
-      .text(GAME_WIDTH / 2 - 50, GAME_HEIGHT - 60, 'Terms of Service', bodyTextStyle({ fontSize: '12px', color: '#b8a98f' }))
+      .text(GAME_WIDTH / 2 - 50, GAME_HEIGHT - 60, 'Terms of Service', bodyTextStyle({ fontSize: '12px', color: '#e6d8c0' }))
       .setOrigin(0.5)
       .setInteractive({ useHandCursor: true });
-    tosLink.on('pointerdown', () => window.open('/terms.html', '_blank', 'noopener'));
+    tosLink.on('pointerdown', () => window.open(publicPageUrl('/terms.html'), '_blank', 'noopener'));
 
     const privacyLink = this.add
-      .text(GAME_WIDTH / 2 + 50, GAME_HEIGHT - 60, 'Privacy Policy', bodyTextStyle({ fontSize: '12px', color: '#b8a98f' }))
+      .text(GAME_WIDTH / 2 + 50, GAME_HEIGHT - 60, 'Privacy Policy', bodyTextStyle({ fontSize: '12px', color: '#e6d8c0' }))
       .setOrigin(0.5)
       .setInteractive({ useHandCursor: true });
-    privacyLink.on('pointerdown', () => window.open('/privacy.html', '_blank', 'noopener'));
+    privacyLink.on('pointerdown', () => window.open(publicPageUrl('/privacy.html'), '_blank', 'noopener'));
 
     this.add
       .text(
@@ -270,6 +280,12 @@ export class MenuScene extends Phaser.Scene {
     setContainerInteractive(this.storeContainer, false);
 
     this.missionsContainer = this.buildMissionsOverlay();
+    // Leaderboard and Store both start hidden (setVisible(false) inside their builders); this one
+    // never did — it was built tap-disabled but fully *visible*, so every menu load opened with an
+    // undismissable Missions popup covering the buttons (its X/GO! couldn't be tapped, and taps
+    // fell through to whatever was underneath).
+    this.missionsContainer.setVisible(false);
+    this.missionsOpen = false;
     setContainerInteractive(this.missionsContainer, false);
   }
 
@@ -402,7 +418,10 @@ export class MenuScene extends Phaser.Scene {
   }
 
   private onMenuButtonTap(action: () => void) {
-    if (this.leaderboardContainer?.visible || this.storeContainer?.visible) {
+    // Missions included: the menu buttons underneath stay interactive while a popup is up, so
+    // without this a tap that lands on one of them (a "GO!" that missed, say) opens the Store or
+    // starts a run from behind the popup.
+    if (this.leaderboardContainer?.visible || this.storeContainer?.visible || this.missionsOpen) {
       return;
     }
     action();
@@ -424,7 +443,7 @@ export class MenuScene extends Phaser.Scene {
     const ready = now - lastClaimed >= cooldownMs;
 
     if (ready) {
-      this.mysteryBoxBtn = createButton(this, 90, GAME_HEIGHT - 60, '🎁 FREE BOX!', THEME.info, {
+      this.mysteryBoxBtn = createButton(this, 90, 34, '🎁 FREE BOX!', THEME.info, {
         fontSize: 14,
         minWidth: 140,
         depth: 20,
@@ -443,7 +462,7 @@ export class MenuScene extends Phaser.Scene {
       });
     } else {
       const remainingMs = cooldownMs - (now - lastClaimed);
-      this.mysteryBoxBtn = createButton(this, 90, GAME_HEIGHT - 60, this.formatTime(remainingMs), THEME.info, {
+      this.mysteryBoxBtn = createButton(this, 90, 34, this.formatTime(remainingMs), THEME.info, {
         fontSize: 14,
         minWidth: 140,
         depth: 20,
@@ -502,12 +521,15 @@ export class MenuScene extends Phaser.Scene {
     const heroData = getCatData(heroLevel);
     const heroTheme = new CosmeticsSystem().getSelectedThemeId();
     const centerX = GAME_WIDTH / 2;
-    const centerY = 630;
-    const targetHeight = 190;
+    // Sits in the gap between the Missions button (y~540) and the bottom link row (y~785) — it was
+    // 250px tall and centered on y=630 back when Leaderboard was the last button, which now puts
+    // it underneath Store and Missions.
+    const centerY = 664;
+    const targetHeight = 120;
 
     // A soft glass "shelf" behind the portrait — grounds it against the busy room art the same
     // way the wash does for the button column above, so the showcase reads as one designed unit.
-    createPanel(this, centerX, centerY, 260, 250, { radius: 32, fill: 0xfff6e8, fillAlpha: 0.16, depth: 0 });
+    createPanel(this, centerX, centerY, 220, 180, { radius: 28, fill: 0xfff6e8, fillAlpha: 0.16, depth: 0 });
 
     const portrait = this.add.image(centerX, centerY, portraitTextureKeyForLevel(heroLevel, heroTheme));
     const scale = targetHeight / portrait.height;
@@ -517,7 +539,7 @@ export class MenuScene extends Phaser.Scene {
     const caption = this.add
       .text(
         centerX,
-        centerY + targetHeight / 2 + 22,
+        centerY + targetHeight / 2 + 17,
         `Your best: ${heroData.name}`,
         bodyTextStyle({ fontSize: '14px', fontStyle: '700', color: '#fff6e8' }),
       )
@@ -587,7 +609,7 @@ export class MenuScene extends Phaser.Scene {
     if (this.storeContainer?.visible) {
       this.toggleStore(false, true);
     }
-    if (this.missionsContainer?.visible) {
+    if (this.missionsOpen) {
       this.toggleMissions(false, true);
     }
     this.modalHistoryDepth = 0;
@@ -780,23 +802,38 @@ export class MenuScene extends Phaser.Scene {
     return container;
   }
 
+  /** Tracked separately from the container's `.visible`: the fade-out below keeps the container
+   * visible for ~150ms after "closed", so guarding on `.visible` would let a second close (a
+   * double-tap, or the back-button handler) slip through mid-fade and consume a history entry
+   * twice. */
+  private missionsOpen = false;
+
   private toggleMissions(visible: boolean, fromBackButton = false) {
-    if (visible && this.missionsContainer.visible) return;
-    if (!visible && !this.missionsContainer.visible) return;
+    if (visible === this.missionsOpen) return;
+    this.missionsOpen = visible;
 
     if (visible) {
       this.pushModalHistoryEntry();
     } else if (!fromBackButton) {
       this.consumeModalHistoryEntry();
     }
-    
+
     setContainerInteractive(this.missionsContainer, visible);
-    
+    this.tweens.killTweensOf(this.missionsContainer);
+
     if (visible) {
+      this.missionsContainer.setVisible(true);
       this.missionsContainer.setAlpha(0);
       this.tweens.add({ targets: this.missionsContainer, alpha: 1, duration: 200, ease: 'Sine.easeOut' });
     } else {
-      this.tweens.add({ targets: this.missionsContainer, alpha: 0, duration: 150, ease: 'Sine.easeIn' });
+      this.tweens.add({
+        targets: this.missionsContainer,
+        alpha: 0,
+        duration: 150,
+        ease: 'Sine.easeIn',
+        // Actually hide it once faded — alpha 0 alone leaves an invisible-but-present container.
+        onComplete: () => this.missionsContainer.setVisible(false),
+      });
     }
   }
 
@@ -829,9 +866,10 @@ export class MenuScene extends Phaser.Scene {
       const descText = this.add.text(centerX - 120, y + 5, q.description, bodyTextStyle({ fontSize: '11px', color: '#8a7c63' }));
       const progText = this.add.text(centerX - 120, y + 20, q.completed ? '✅ Done' : `Progress: ${q.progress}/${q.target}`, bodyTextStyle({ fontSize: '11px', color: '#b84a26', fontStyle: '800' }));
       
-      const goBtn = createButton(this, centerX + 90, y, q.completed ? 'Claimed' : 'GO!', q.completed ? THEME.calm : THEME.info, {
-        fontSize: 14,
-        minWidth: 70,
+      // "Claimed" is wider than "GO!" — at the old minWidth/x it hung over the card's right edge.
+      const goBtn = createButton(this, centerX + 84, y, q.completed ? 'Claimed' : 'GO!', q.completed ? THEME.calm : THEME.info, {
+        fontSize: q.completed ? 12 : 14,
+        minWidth: q.completed ? 64 : 70,
         onTap: () => {
           if (!q.completed) {
             this.toggleMissions(false);
