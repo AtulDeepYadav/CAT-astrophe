@@ -1,10 +1,10 @@
 apply plugin: 'com.android.application'
 
 android {
-    namespace = "com.catastrophe.game"
+    namespace = "com.katspace.catastrophe"
     compileSdk = rootProject.ext.compileSdkVersion
     defaultConfig {
-        applicationId "com.catastrophe.game"
+        applicationId "com.katspace.catastrophe"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
         versionCode 1

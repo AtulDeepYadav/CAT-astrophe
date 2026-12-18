@@ -1,4 +1,4 @@
-package com.catastrophe.game;
+package com.katspace.catastrophe;
 
 import com.getcapacitor.BridgeActivity;
 

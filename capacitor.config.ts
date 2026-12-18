@@ -6,7 +6,7 @@ import type { CapacitorConfig } from '@capacitor/cli';
  * here, rather than left to whatever a future `cap init` prompt defaults to.
  */
 const config: CapacitorConfig = {
-  appId: 'com.catastrophe.game',
+  appId: 'com.katspace.catastrophe',
   appName: 'Cat-astrophe',
   webDir: 'dist',
   backgroundColor: '#2b2018',

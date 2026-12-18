@@ -15,8 +15,11 @@ being given up, not free wins — worth knowing if monetization is ever dropped 
 
 ## What's already done (this pass)
 
-- [x] `capacitor.config.ts` — `appId: com.catastrophe.game` (matches the package ID this doc had
-      already committed to for the TWA path, so it carries over unchanged), `webDir: dist`.
+- [x] `capacitor.config.ts` — `appId: com.katspace.catastrophe`, `webDir: dist`. This is the package
+      name of the app already created in Play Console (a Play package name is permanent once a
+      bundle is uploaded), so the Android project was renamed from the original placeholder
+      `com.catastrophe.game` to match — Gradle namespace + applicationId, the Java package of
+      `MainActivity`, and the `package_name`/`custom_url_scheme` strings.
 - [x] `android/` — the native Gradle project, generated via `npx cap add android` and synced with
       the current web build (`npx cap sync android`). Committed to git (its own `.gitignore`
       already excludes build output, `local.properties`, and the copied web assets/config).
