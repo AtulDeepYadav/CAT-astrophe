@@ -68,6 +68,17 @@ import type { ShareContent } from '../systems/socialShare';
 
 /** Minimum time between drops, so spam-tapping can't stack cats on top of each other instantly. */
 const DROP_COOLDOWN_MS = 350;
+
+/** How strong the cream wash over the arena is per zone. Every zone used to share one 0.38, but the
+ * Backyard art is by far the busiest (saturated flowers, a bright red yarn ball and a sleeping cat
+ * right where the pile forms), so cats got lost in it; it gets a heavier wash. */
+const ARENA_WASH_ALPHA: Record<WorldZoneKey, number> = {
+  home: 0.38,
+  backyard: 0.6,
+  forest: 0.38,
+  jungle: 0.38,
+  savannah: 0.38,
+};
 /** Chance a rolled cat is a rare Golden Cat (doc: ~2-5%, nudged up for MVP visibility). */
 const GOLDEN_CAT_CHANCE = 0.08;
 const PURR_BAR_HEIGHT = 11;
@@ -138,6 +149,8 @@ export class GameScene extends Phaser.Scene {
   private bgLayers: [Phaser.GameObjects.Image, Phaser.GameObjects.Image] = [null!, null!];
   private bgFrontLayerIdx: 0 | 1 = 0;
   private currentZoneKey: WorldZoneKey = 'home';
+  /** The cream wash over the arena (see buildPanel) — its strength depends on the current zone. */
+  private arenaWash?: Phaser.GameObjects.Rectangle;
   /** 1-indexed to match the source art's own "Frame 1".."Frame 4" labeling — the front layer's. */
   private bgFrameIndex = 1;
   private bgFrameTimer?: Phaser.Time.TimerEvent;
@@ -877,11 +890,11 @@ export class GameScene extends Phaser.Scene {
     // hovering cat when it's aimed that way. The hovering cat already shows what falls NOW; this
     // shows what falls after it, which is what lets a player plan a merge a drop ahead.
     const nextX = 92;
-    const nextY = HEADER_TEXT_HEIGHT / 2 + 3;
+    const nextY = HEADER_TEXT_HEIGHT / 2 + 5;
     this.add
-      .text(nextX, 7, 'NEXT', {
+      .text(nextX, 6, 'NEXT', {
         fontFamily: UI_FONT_FAMILY,
-        fontSize: '9px',
+        fontSize: '11px',
         color: '#3a2b22',
         fontStyle: '800',
         stroke: '#fdf6ec',
@@ -889,7 +902,7 @@ export class GameScene extends Phaser.Scene {
       })
       .setOrigin(0.5)
       .setDepth(51);
-    this.nextPreviewRing = this.add.circle(nextX, nextY, 19, 0xfff6e8, 0.92).setStrokeStyle(2, 0xb8860b, 1).setDepth(50);
+    this.nextPreviewRing = this.add.circle(nextX, nextY, 24, 0xfff6e8, 0.94).setStrokeStyle(3, 0xb8860b, 1).setDepth(50);
     this.nextPreviewImage = this.add.image(nextX, nextY, textureKeyForLevel(1)).setDepth(51);
   }
 
@@ -939,8 +952,8 @@ export class GameScene extends Phaser.Scene {
     // dark wash only helped light-colored cats and made dark ones (Tabby, Lynx) blend in more.
     // Sits behind cats (depth -50, between the background's -100 and everything else's default 0)
     // but in front of the background image, softening it without hiding the scenery entirely.
-    this.add
-      .rectangle(PANEL_LEFT, CONTAINER_TOP, width, PANEL_BOTTOM - CONTAINER_TOP, 0xfff6e8, 0.38)
+    this.arenaWash = this.add
+      .rectangle(PANEL_LEFT, CONTAINER_TOP, width, PANEL_BOTTOM - CONTAINER_TOP, 0xfff6e8, ARENA_WASH_ALPHA[this.currentZoneKey])
       .setOrigin(0, 0)
       .setDepth(-50);
 
@@ -962,6 +975,11 @@ export class GameScene extends Phaser.Scene {
       return;
     }
     this.currentZoneKey = zone.key;
+    if (this.arenaWash) {
+      // fillAlpha, not alpha: the wash's strength is the rectangle's fill alpha (set when it was
+      // built); tweening the object's own `alpha` multiplies with that and would make it FAINTER.
+      this.tweens.add({ targets: this.arenaWash, fillAlpha: ARENA_WASH_ALPHA[zone.key], duration: 420, ease: 'Sine.easeInOut' });
+    }
     if (zone.key === 'savannah') {
       this.tryUnlockAchievement('reach_savannah');
     }
@@ -1096,11 +1114,11 @@ export class GameScene extends Phaser.Scene {
       return;
     }
     this.nextPreviewImage.setTexture(textureKeyForLevel(this.nextLevel, this.cosmetics.getSelectedThemeId()));
-    this.nextPreviewImage.setScale(30 / Math.max(this.nextPreviewImage.width, this.nextPreviewImage.height));
+    this.nextPreviewImage.setScale(40 / Math.max(this.nextPreviewImage.width, this.nextPreviewImage.height));
     // A Golden Cat gets a gold ring in the player's chosen glow color so "next is golden" reads
     // at a glance — the same cue the hovering cat's glow gives.
     this.nextPreviewRing.setStrokeStyle(
-      this.nextIsGolden ? 3 : 2,
+      this.nextIsGolden ? 4 : 3,
       this.nextIsGolden ? this.cosmetics.getSelectedColor() : 0xb8860b,
       1,
     );
@@ -1146,13 +1164,13 @@ export class GameScene extends Phaser.Scene {
    */
   private buildMissionTracker() {
     const x = 262;
-    const y = PANEL_TOP + 17;
+    const y = PANEL_TOP + 15;
     this.missionTrackerContainer = this.add.container(x, y);
-    const bg = this.add.rectangle(0, 0, 66, 24, 0xfff8ee, 0.9).setStrokeStyle(2, 0xb8860b, 1);
+    const bg = this.add.rectangle(0, 0, 80, 26, 0xfff8ee, 0.92).setStrokeStyle(2, 0xb8860b, 1);
     this.missionPillText = this.add
       .text(0, 0, '', {
         fontFamily: UI_FONT_FAMILY,
-        fontSize: '14px',
+        fontSize: '17px',
         color: '#b84a26',
         fontStyle: '800',
       })
