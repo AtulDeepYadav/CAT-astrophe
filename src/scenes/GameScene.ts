@@ -344,6 +344,7 @@ export class GameScene extends Phaser.Scene {
     // called setText() on a destroyed Text and threw. create() died there, so the Menu's Play
     // button (and everything after it) appeared dead after one finished game. Cleared before
     // anything in create() can touch them; buildMissionTracker()/buildPauseOverlay() refill them.
+    this.leavingGameOver = false;
     this.missionPillText = undefined;
     this.nextPreviewImage = undefined;
     this.nextPreviewRing = undefined;
@@ -600,10 +601,14 @@ export class GameScene extends Phaser.Scene {
             eyebrow: 'NEW PERSONAL BEST',
             title: `${this.score.score}!`,
             accentColor: 0xffd873,
-            // Below the discovery/achievement banners' spot so both can be up at once.
-            yOffset: 78,
+            // Bigger and longer than a discovery banner (this is the moment people screenshot), and
+            // lower than that banner's spot so both can be up at once.
+            yOffset: 96,
+            scale: 1.3,
+            holdMs: 2400,
           });
           this.spawnCelebrationBurst(GAME_WIDTH / 2, CONTAINER_TOP + 150);
+          this.spawnConfetti();
           this.vibrate([40, 40, 40, 40, 120]);
         }
         this.audio.playMergeTone(newLevel);
@@ -2309,8 +2314,10 @@ export class GameScene extends Phaser.Scene {
     holdMs?: number;
     /** Shifts the banner down from its default spot, for when two can be on screen together. */
     yOffset?: number;
+    /** Final size multiplier (default 1) — for a moment that should read bigger than a discovery. */
+    scale?: number;
   }) {
-    const { portraitTextureKey, portraitEmoji, eyebrow, title, accentColor, holdMs = 1300, yOffset = 0 } = opts;
+    const { portraitTextureKey, portraitEmoji, eyebrow, title, accentColor, holdMs = 1300, yOffset = 0, scale: finalScale = 1 } = opts;
     const accentHex = `#${accentColor.toString(16).padStart(6, '0')}`;
     const width = 260;
     const textX = -width / 2 + 62;
@@ -2367,7 +2374,7 @@ export class GameScene extends Phaser.Scene {
 
     this.tweens.add({
       targets: banner,
-      scale: 1,
+      scale: finalScale,
       alpha: 1,
       duration: 220,
       ease: 'Back.easeOut',
@@ -2619,6 +2626,12 @@ export class GameScene extends Phaser.Scene {
       .setScale(0.4)
       .setShadow(2, 3, '#000000', 4, true, true);
 
+    // Centered on the merge point, so a long word ("KINGDOM COMBO!") merging near a wall ran off
+    // the board edge. Keep the whole word inside it, with a little margin.
+    const halfWidth = text.width / 2 + 6;
+    x = Phaser.Math.Clamp(x, CONTAINER_LEFT + halfWidth, CONTAINER_RIGHT - halfWidth);
+    text.setX(x);
+
     if (combo >= 3) {
       this.shakeCamera(Math.min(90 + combo * 15, 220), Math.min(0.003 + combo * 0.0007, 0.009));
     }
@@ -2751,11 +2764,12 @@ export class GameScene extends Phaser.Scene {
       .setOrigin(0.5);
 
     this.reviveCostText = this.add
-      .text(centerX, centerY - 90, '', {
+      .text(centerX, centerY - 88, '', {
         fontFamily: UI_FONT_FAMILY,
-        fontSize: '16px',
+        fontSize: '17px',
         color: '#6f6152',
         align: 'center',
+        lineSpacing: 6,
         wordWrap: { width: 260 },
       })
       .setOrigin(0.5);
@@ -2780,7 +2794,16 @@ export class GameScene extends Phaser.Scene {
 
     this.reviveOfferCenterY = centerY;
     const declineButton = this.add
-      .text(centerX, centerY + 125, 'End run', { fontFamily: FONT_FAMILY, fontSize: '15px', color: '#8a7c63' })
+      .text(centerX, centerY + 125, 'End run', {
+        fontFamily: FONT_FAMILY,
+        fontSize: '18px',
+        fontStyle: '700',
+        color: '#6f6152',
+        // A padded chip so it reads as something tappable and has a fingertip-sized hit area (it
+        // was a bare 15px word).
+        backgroundColor: '#efe2cc',
+        padding: { x: 26, y: 9 },
+      })
       .setOrigin(0.5)
       .setInteractive({ useHandCursor: true });
     declineButton.on(
@@ -2810,12 +2833,13 @@ export class GameScene extends Phaser.Scene {
     const centerX = GAME_WIDTH / 2;
     const centerY = GAME_HEIGHT / 2;
     const overlayBg = this.add.rectangle(0, 0, GAME_WIDTH, GAME_HEIGHT, 0x000000, 0.65).setOrigin(0, 0);
-    // Taller than the original 660 — there's now a Double Fish row between the score and the
-    // restart hint (see finalizeGameOver/acceptDoubleFishViaAd).
-    const panel = createPanel(this, centerX, centerY, 360, 720, { radius: 30, fill: 0x241a12, fillAlpha: 0.65 });
+    // Solid, not 0.65 alpha: the board showing through made the white text low-contrast, and the
+    // shared panel's top sheen read as a lighter strip across the title on a dark fill — both off.
+    // Tall enough for the Double Fish row (Android only) AND a five-line result AND a button row.
+    const panel = createPanel(this, centerX, centerY, 360, 760, { radius: 30, fill: 0x241a12, fillAlpha: 1, sheen: false });
 
     const title = this.add
-      .text(centerX, centerY - 260, 'CAT-ASTROPHE!', {
+      .text(centerX, centerY - 300, 'CAT-ASTROPHE!', {
         fontFamily: FONT_FAMILY,
         fontSize: '30px',
         color: '#ffffff',
@@ -2828,7 +2852,7 @@ export class GameScene extends Phaser.Scene {
     // playBirthBounce-style entrance tweens below fire for. Text itself is swapped at show-time
     // between the two wordings — see finalizeGameOver.
     this.newBestBanner = this.add
-      .text(centerX, centerY - 215, '🎉 NEW BEST! 🎉', {
+      .text(centerX, centerY - 252, '🎉 NEW BEST! 🎉', {
         fontFamily: FONT_FAMILY,
         fontSize: '19px',
         fontStyle: '800',
@@ -2842,7 +2866,7 @@ export class GameScene extends Phaser.Scene {
     // A soft glow behind the portrait so it reads as a celebratory "trophy" moment rather than a
     // small illustration pasted on a dark overlay — same golden-glow texture Golden Cats already
     // use elsewhere, just much bigger and dimmer here.
-    this.finalCatGlow = this.add.image(centerX, centerY - 70, GOLDEN_GLOW_TEXTURE);
+    this.finalCatGlow = this.add.image(centerX, centerY - 105, GOLDEN_GLOW_TEXTURE);
     this.finalCatGlow.setBlendMode(Phaser.BlendModes.ADD);
     this.finalCatGlow.setTint(0xffd873);
     this.finalCatGlow.setAlpha(0.5);
@@ -2851,10 +2875,10 @@ export class GameScene extends Phaser.Scene {
     // Much larger and far more detailed than the small in-game sprite (see
     // portraitTextureKeyForLevel's own doc comment) — this is the one moment in the whole app
     // where a cat's art is the actual point of the screen, not just a board piece.
-    this.finalCatPortrait = this.add.image(centerX, centerY - 70, portraitTextureKeyForLevel(1));
+    this.finalCatPortrait = this.add.image(centerX, centerY - 105, portraitTextureKeyForLevel(1));
 
     this.finalScoreText = this.add
-      .text(centerX, centerY + 130, '', {
+      .text(centerX, centerY + 100, '', {
         fontFamily: FONT_FAMILY,
         fontSize: '20px',
         color: '#ffffff',
@@ -2865,7 +2889,7 @@ export class GameScene extends Phaser.Scene {
     // Hidden by default, shown by finalizeGameOver() only when this run actually earned Fish and
     // a rewarded ad is available — see acceptDoubleFishViaAd. Same THEME.info + 'play' icon as
     // the revive offer's ad button, so "tap for a rewarded ad" reads as one visual language.
-    this.doubleFishButton = createButton(this, centerX, centerY + 178, '', THEME.info, {
+    this.doubleFishButton = createButton(this, centerX, centerY + 190, '', THEME.info, {
       fontSize: 16,
       minWidth: 220,
       icon: 'play',
@@ -2873,15 +2897,21 @@ export class GameScene extends Phaser.Scene {
     });
     this.doubleFishButton.container.setVisible(false);
 
-    const restartHint = this.add
-      .text(centerX, centerY + 228, 'Tap to try again', {
-        fontFamily: FONT_FAMILY,
-        fontSize: '18px',
-        color: '#f7ecd9',
-      })
-      .setOrigin(0.5);
+    // Real buttons instead of "tap anywhere to try again": players expect to see what a tap will
+    // do (and want a way back to the Menu), and a stray late drop-tap could dismiss this screen
+    // before the result had even been read.
+    const playAgainButton = createButton(this, centerX - 84, centerY + 244, '▶  Play Again', THEME.primary, {
+      fontSize: 17,
+      minWidth: 156,
+      onTap: () => void this.leaveGameOver('restart'),
+    });
+    const menuButton = createButton(this, centerX + 84, centerY + 244, '🏠  Menu', THEME.calm, {
+      fontSize: 17,
+      minWidth: 156,
+      onTap: () => void this.leaveGameOver('menu'),
+    });
 
-    const shareButton = createButton(this, centerX, centerY + 273, 'Challenge a Friend', THEME.primary, {
+    const shareButton = createButton(this, centerX, centerY + 298, 'Challenge a Friend', THEME.primary, {
       fontSize: 17,
       minWidth: 200,
       icon: 'trophy',
@@ -2894,7 +2924,7 @@ export class GameScene extends Phaser.Scene {
     // logo would be more work to hand-draw and less recognizable than the platform's own glyph)
     // but given the same glass-circle treatment as every other icon in the app instead of a flat
     // rectangle chip.
-    const socialRow = this.add.container(centerX, centerY + 320);
+    const socialRow = this.add.container(centerX, centerY + 348);
     const socialButtons: { emoji: string; onTap: () => void }[] = [
       { emoji: '💬', onTap: () => openWhatsAppShare(this.shareContent()) },
       { emoji: '🐦', onTap: () => openTwitterShare(this.shareContent()) },
@@ -2934,7 +2964,8 @@ export class GameScene extends Phaser.Scene {
       this.finalCatPortrait,
       this.finalScoreText,
       this.doubleFishButton.container,
-      restartHint,
+      playAgainButton.container,
+      menuButton.container,
       shareButton.container,
       socialRow,
     ]);
@@ -3083,9 +3114,10 @@ export class GameScene extends Phaser.Scene {
     const canOfferAd = monetization.canShowRewardedAd;
 
     this.reviveCostText.setText(
+      // Two deliberate short lines rather than one long sentence that wrapped mid-phrase.
       canOfferFish
-        ? `You have 🐟 ${this.currency.balance} — Continue for 🐟 ${REVIVE_COST_FISH}?`
-        : 'Not enough 🐟 to continue that way —',
+        ? `Continue for 🐟 ${REVIVE_COST_FISH}?\nYou have 🐟 ${this.currency.balance}`
+        : `Not enough 🐟 (need ${REVIVE_COST_FISH})\nWatch an ad to continue instead?`,
     );
     this.reviveWithFishButton.setVisible(canOfferFish);
     setContainerInteractive(this.reviveWithFishButton, canOfferFish);
@@ -3195,6 +3227,33 @@ export class GameScene extends Phaser.Scene {
       this.consumeModalHistoryEntry();
     }
     this.finalizeGameOver();
+  }
+
+  /** Set once a Game Over button is tapped so a double-tap can't run the exit (and its interstitial) twice. */
+  private leavingGameOver = false;
+
+  /** Game Over's exit: Play Again (restart) or Menu. Used to be a "tap anywhere" handler. */
+  private async leaveGameOver(destination: 'restart' | 'menu') {
+    if (this.leavingGameOver) {
+      return;
+    }
+    this.leavingGameOver = true;
+    // Banner comes down the moment the player acts on this screen — restart tears down and
+    // rebuilds the scene, but a native overlay isn't part of that display list and won't clean
+    // itself up on its own.
+    void monetization.hideBanner();
+    // The natural-break interstitial spot: the player has already seen their result and has just
+    // chosen to leave it, rather than mid-drop or before they've even seen their score. No-ops
+    // entirely on web / with ads removed — see MonetizationSystem.adsDisabled.
+    await monetization.showInterstitial();
+    if (destination === 'menu') {
+      this.scene.start('Menu');
+      return;
+    }
+    // restartData(), not a bare { mode } — see its own doc comment; a Challenge run's seed and
+    // target have to survive this restart on purpose, or "retry" quietly becomes "play a
+    // stranger's random run instead of the friend's challenge you were actually retrying."
+    this.scene.restart(this.restartData());
   }
 
   private finalizeGameOver() {
@@ -3315,25 +3374,38 @@ export class GameScene extends Phaser.Scene {
             duration: 260,
             ease: 'Back.easeOut',
           });
-          this.spawnCelebrationBurst(GAME_WIDTH / 2, GAME_HEIGHT / 2 - 70);
+          this.spawnCelebrationBurst(GAME_WIDTH / 2, GAME_HEIGHT / 2 - 105);
         }
       },
     });
+  }
 
-    this.input.once('pointerdown', async () => {
-      // Banner comes down the moment the player acts on this screen — restart tears down and
-      // rebuilds the scene, but a native overlay isn't part of that display list and won't clean
-      // itself up on its own.
-      void monetization.hideBanner();
-      // The natural-break interstitial spot: the player has already seen their result and has
-      // just chosen to leave it, rather than mid-drop or before they've even seen their score.
-      // No-ops entirely on web / with ads removed — see MonetizationSystem.adsDisabled.
-      await monetization.showInterstitial();
-      // restartData(), not a bare { mode } — see its own doc comment; a Challenge run's seed and
-      // target have to survive this restart on purpose, or "retry" quietly becomes "play a
-      // stranger's random run instead of the friend's challenge you were actually retrying."
-      this.scene.restart(this.restartData());
-    });
+  /** A short shower of confetti from the top of the board — the "NEW BEST!" moment. Uses Phaser's
+   * own Math.Between (never this.rng, which must only ever be consumed by cat rolls so seeded
+   * Daily/Challenge runs stay identical). Skipped under reduced motion. */
+  private spawnConfetti(count = 40) {
+    if (this.prefersReducedMotion) {
+      return;
+    }
+    const colors = [0xffd873, 0xff6f9c, 0x8fd3ff, 0xa5e887, 0xffffff];
+    for (let i = 0; i < count; i++) {
+      const startX = Phaser.Math.Between(CONTAINER_LEFT, CONTAINER_RIGHT);
+      const piece = this.add
+        .rectangle(startX, CONTAINER_TOP - 6, Phaser.Math.Between(6, 10), Phaser.Math.Between(10, 16), colors[i % colors.length])
+        .setDepth(700)
+        .setAngle(Phaser.Math.Between(0, 360));
+      this.tweens.add({
+        targets: piece,
+        x: startX + Phaser.Math.Between(-50, 50),
+        y: CONTAINER_TOP + Phaser.Math.Between(260, 560),
+        angle: piece.angle + Phaser.Math.Between(240, 540),
+        alpha: 0,
+        duration: Phaser.Math.Between(1500, 2400),
+        delay: Phaser.Math.Between(0, 450),
+        ease: 'Sine.easeIn',
+        onComplete: () => piece.destroy(),
+      });
+    }
   }
 
   /** A wider, longer-lived, more colorful burst than spawnComboSparks — reserved for the rarer

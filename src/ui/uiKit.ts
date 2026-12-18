@@ -236,6 +236,10 @@ export interface PanelOptions {
   fillAlpha?: number;
   borderColor?: number;
   depth?: number;
+  /** The faint white highlight over the card's top 30% (default true). Turn it off for a dark,
+   * solid panel: over a dark fill it shows up as a lighter band across the top that doesn't match
+   * the rest of the card. */
+  sheen?: boolean;
 }
 
 /**
@@ -267,8 +271,10 @@ export function createPanel(
   bg.strokeRoundedRect(-w / 2 + 1, -h / 2 + 1, w - 2, h - 2, radius - 1);
   // Faint top sheen, same trick as the button face — keeps every card in the app feeling like
   // part of one consistent material rather than a flat color swatch.
-  bg.fillStyle(0xffffff, 0.14);
-  bg.fillRoundedRect(-w / 2 + 3, -h / 2 + 3, w - 6, h * 0.3, { tl: radius - 2, tr: radius - 2, bl: 0, br: 0 });
+  if (options.sheen !== false) {
+    bg.fillStyle(0xffffff, 0.14);
+    bg.fillRoundedRect(-w / 2 + 3, -h / 2 + 3, w - 6, h * 0.3, { tl: radius - 2, tr: radius - 2, bl: 0, br: 0 });
+  }
 
   const container = scene.add.container(x, y, [shadow, bg]);
   if (options.depth !== undefined) {
